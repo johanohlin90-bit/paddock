@@ -44,6 +44,31 @@ const HOLD_WHILE_DRAGGING = 4000
 const HOLD_AFTER_ACTION = 2500
 const timers: Record<string, ReturnType<typeof setTimeout>> = {}
 
+/** While a finger drags, the lamp follows at most this often (a Zigbee lamp does not like a flood). */
+const LIVE_EVERY = 250
+const live: Record<string, { last: number; timer?: ReturnType<typeof setTimeout>; level?: number }> = {}
+
+/** Sends the level being dragged to the lamp, at most every LIVE_EVERY ms; the last one is never lost. */
+function sendLive(light: Light, level: number) {
+  const l = (live[light.id] ??= { last: 0 })
+  l.level = level
+  if (l.timer) return
+  const wait = Math.max(0, l.last + LIVE_EVERY - Date.now())
+  l.timer = setTimeout(() => {
+    l.timer = undefined
+    l.last = Date.now()
+    if (l.level !== undefined) ha.call(brightnessCall(light, l.level))
+  }, wait)
+}
+
+/** The finger is lifted: drop what was waiting, the final level is sent instead. */
+function stopLive(id: string) {
+  const l = live[id]
+  if (!l) return
+  clearTimeout(l.timer)
+  delete live[id]
+}
+
 export const useLights = create<LightsState>()((set, get) => {
   /** Shows `patch` immediately and keeps it for `ms`, then lets Home Assistant take over again. */
   function hold(id: string, patch: Omit<Override, 'until'>, ms: number) {
@@ -71,8 +96,11 @@ export const useLights = create<LightsState>()((set, get) => {
       const patch = level > 0 ? { on: true, brightness: level } : { on: false, brightness: light.brightness }
       if (phase === 'preview') {
         hold(light.id, patch, HOLD_WHILE_DRAGGING)
+        // the lamp follows the finger; past the left edge it only turns off when the finger is lifted
+        if (level > 0 && light.available && light.dimmable) sendLive(light, level)
         return
       }
+      stopLive(light.id)
       hold(light.id, patch, HOLD_AFTER_ACTION)
       ha.call(brightnessCall(light, level))
     },
