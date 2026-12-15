@@ -112,10 +112,11 @@ export function useLightList(configs: LightConfig[]): Light[] {
   const memory = useRef<Record<string, Light>>({})
   // Only the entities of these lights: an update elsewhere in the house does not re-render this list.
   const entities = useHass(useShallow((s) => configs.flatMap((c) => [s.entities[c.entity], c.presence ? s.entities[c.presence] : undefined])))
-  const overrides = useLights((s) => s.overrides)
+  // Only the overrides of these lights: dragging one tile does not re-render every other tile.
+  const overrides = useLights(useShallow((s) => configs.map((c) => s.overrides[c.id])))
   return configs.map((cfg, i) => {
     let light = toLight(cfg, entities[2 * i], memory.current[cfg.id], entities[2 * i + 1])
-    const o = overrides[cfg.id]
+    const o = overrides[i]
     if (o) light = { ...light, on: o.on, brightness: o.brightness }
     memory.current[cfg.id] = light
     return light
