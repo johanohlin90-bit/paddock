@@ -75,7 +75,7 @@ function fadeOut(node: HTMLElement | null, ms: number) {
 export function LightTile({ name, icon, status, state, level, onToggle, onLevelChange, size = 'normal', dimmable = true, onHold, holdTint = 'accent' }: LightTileProps) {
   const { scale } = useStage()
   const [lifted, setLifted] = useState(false)
-  const drag = useRef<{ x0: number; y0: number; rect: DOMRect; moved: boolean; level: number } | null>(null)
+  const drag = useRef<{ x0: number; y0: number; rect: DOMRect; moved: boolean; level: number; font: string } | null>(null)
   const wave = useRef<HTMLDivElement>(null)
   const ring = useRef<HTMLDivElement>(null)
   const hold = useRef<{ timer: ReturnType<typeof setTimeout>; fired: boolean; since: number } | null>(null)
@@ -143,7 +143,9 @@ export function LightTile({ name, icon, status, state, level, onToggle, onLevelC
     e.currentTarget.setPointerCapture?.(e.pointerId)
     if (onHold) startHold(e)
     else ripple(e.clientX, e.clientY, scale)
-    drag.current = { x0: e.clientX, y0: e.clientY, rect: e.currentTarget.getBoundingClientRect(), moved: false, level }
+    // read once here: getComputedStyle on every move forces a style recalculation (the wall tablet is slow)
+    const font = getComputedStyle(e.currentTarget).fontFamily
+    drag.current = { x0: e.clientX, y0: e.clientY, rect: e.currentTarget.getBoundingClientRect(), moved: false, level, font }
   }
 
   function move(e: PointerEvent<HTMLDivElement>) {
@@ -157,12 +159,16 @@ export function LightTile({ name, icon, status, state, level, onToggle, onLevelC
       endHold()
       setLifted(true)
     }
+    const first = !d.moved
     d.moved = true
-    d.level = levelAt(e.clientX, d.rect)
+    const next = levelAt(e.clientX, d.rect)
     // step -1 for "off" so crossing the edge always gives a haptic tick
-    const step = d.level === 0 ? -1 : Math.round(d.level / 5)
-    showValueTooltip(e.clientX, e.clientY, `${d.level} %`, step, scale, getComputedStyle(e.currentTarget).fontFamily)
-    onLevelChange(d.level, 'preview')
+    const step = next === 0 ? -1 : Math.round(next / 5)
+    showValueTooltip(e.clientX, e.clientY, `${next} %`, step, scale, d.font)
+    // the finger moves many times per percent: only a new level re-renders
+    if (!first && next === d.level) return
+    d.level = next
+    onLevelChange(next, 'preview')
   }
 
   function up() {
