@@ -1,5 +1,5 @@
 import { MusicPlayer, QueueCard, SpeakerCard, type QueueItem } from '@paddock/ui'
-import { isCurrentTrack, isOn, livePosition, speakerIcon, splitTrackTitle } from '@paddock/core'
+import { canSwitchPower, hasStarted, isCurrentTrack, isOn, livePosition, speakerIcon, splitTrackTitle } from '@paddock/core'
 import { config } from '../config'
 import { haImage } from '../ha'
 import { t } from '../i18n'
@@ -22,7 +22,7 @@ export function MusicPage() {
   // Nothing playing: show the first track of the playlist, ready to play
   const first = (!on || !player.title) && playlist?.items.length ? playlist.items[0] : null
   const firstSplit = first ? splitTrackTitle(first.title) : null
-  const starting = !!pending && now - pending.at < START_WINDOW && !(player.title && pending.title.toLowerCase().includes(player.title.toLowerCase()))
+  const starting = !!pending && now - pending.at < START_WINDOW && !(pending.track ? isCurrentTrack(pending.track, player) : hasStarted(null, player))
   // the last request could not be played: say so for a while, then come back to the usual state
   const failedNow = !!failed && now - failed.at < 20e3
   const speaker = speakers.find((s) => s.entity === player.entity)
@@ -97,7 +97,7 @@ export function MusicPage() {
           status={connecting ? t('music.connecting') : on ? t(playing ? 'music.outPlaying' : 'music.outOn') : t('music.outOff')}
           on={on}
           connecting={connecting}
-          onToggle={() => music.power(player)}
+          onToggle={canSwitchPower(player) ? () => music.power(player) : undefined}
           speakers={speakers.map((s) => {
             const current = s.entity === player.entity
             return {

@@ -15,7 +15,7 @@
   --knob-x: 0px;
 }
 
-.card:active {
+.pressable:active {
   transform: scale(0.97);
 }
 
