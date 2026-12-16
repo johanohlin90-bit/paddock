@@ -21,6 +21,8 @@ export interface Player {
   picture: string | null
   /** The sound of a TV sent to these speakers (AirPlay): a film or a channel, usually without a picture. */
   fromTv: boolean
+  /** media_player features of the entity (a bit field). */
+  features: number
 }
 
 /** Some apps report their bundle id as title: treat it as "no title". */
@@ -47,6 +49,7 @@ export function toPlayer(entity: string, e?: HassEntity): Player {
     positionAt: a.media_position_updated_at ? Date.parse(a.media_position_updated_at) : Date.now(),
     picture: a.entity_picture || null,
     fromTv: /tvairplay/i.test(String(a.app_id || '')),
+    features: a.supported_features ?? 0,
   }
 }
 
@@ -68,6 +71,12 @@ export const stopCall = (p: Player): ServiceCall => ({ domain: 'media_player', s
 export function isOn(p: Player): boolean {
   return !['off', 'unavailable', 'unknown', 'standby'].includes(p.state)
 }
+
+const SUPPORTS_TURN_ON = 128
+const SUPPORTS_TURN_OFF = 256
+
+/** Can the device be switched from its present state? Some speakers (Sonos through Music Assistant) have no power at all. */
+export const canSwitchPower = (p: Player): boolean => (p.features & (isOn(p) ? SUPPORTS_TURN_OFF : SUPPORTS_TURN_ON)) !== 0
 
 export const turnOnCall = (p: Player): ServiceCall => ({ domain: 'media_player', service: 'turn_on', target: p.entity })
 export const previousCall = (p: Player): ServiceCall => ({ domain: 'media_player', service: 'media_previous_track', target: p.entity })

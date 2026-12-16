@@ -31,9 +31,12 @@ export function isCurrentTrack(track: Track, playing: Player): boolean {
   return !!playing.title && (track.title === playing.title || track.title.toLowerCase().includes(playing.title.toLowerCase()))
 }
 
-/** Has the speaker taken the track that was asked for? Playing it, or paused on it; a track left idle in the queue has not started. */
-export function hasStarted(wanted: Track, p: Player): boolean {
-  return ['playing', 'paused', 'buffering'].includes(p.state) && isCurrentTrack(wanted, p)
+/**
+ * Has the speaker taken the track that was asked for? Playing it, or paused on it; a track left idle in the queue has not started.
+ * `null`: a whole playlist was asked for, any track will do (shuffle may start anywhere).
+ */
+export function hasStarted(wanted: Track | null, p: Player): boolean {
+  return ['playing', 'paused', 'buffering'].includes(p.state) && (wanted ? isCurrentTrack(wanted, p) : !!p.title)
 }
 
 export type Repeat = 'off' | 'all' | 'one'
@@ -64,7 +67,16 @@ export const shuffleCall = (p: Player, shuffle: boolean): ServiceCall => ({ doma
 export const repeatCall = (p: Player, repeat: Repeat): ServiceCall => ({ domain: 'media_player', service: 'repeat_set', target: p.entity, data: { repeat } })
 export const powerCall = (p: Player, on: boolean): ServiceCall => ({ domain: 'media_player', service: on ? 'turn_on' : 'turn_off', target: p.entity })
 
-/** Plays `tracks` (from the chosen one to the end of the playlist) with Music Assistant. */
-export const playTracksCall = (entity: string, tracks: Track[]): ServiceCall => ({ domain: 'music_assistant', service: 'play_media', target: entity, data: { media_id: tracks.map((t) => t.id), enqueue: 'replace' } })
+/**
+ * Plays a playlist with Music Assistant, from track `from` when given.
+ * Always the playlist as ONE item, never its tracks: each item sent is looked up at the music service, which slows down
+ * (Spotify) or refuses a long series of requests.
+ */
+export const playPlaylistCall = (entity: string, uri: string, from?: Track): ServiceCall => ({
+  domain: 'music_assistant',
+  service: 'play_media',
+  target: entity,
+  data: { media_id: uri, media_type: 'playlist', enqueue: 'replace', ...(from && { start_item: from.id }) },
+})
 export const playTrackFallbackCall = (entity: string, t: Track): ServiceCall => ({ domain: 'media_player', service: 'play_media', target: entity, data: { media_content_id: t.id, media_content_type: t.type } })
 export const transferCall = (to: string, from: string): ServiceCall => ({ domain: 'music_assistant', service: 'transfer_queue', target: to, data: { source_player: from, auto_play: true } })

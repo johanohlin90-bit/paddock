@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import {
+  canSwitchPower,
   hasStarted,
   isActive,
   isOn,
@@ -10,8 +11,8 @@ import {
   nextRepeat,
   pauseCall,
   playPauseCall,
+  playPlaylistCall,
   playTrackFallbackCall,
-  playTracksCall,
   powerCall,
   previousCall,
   repeatCall,
@@ -40,10 +41,10 @@ interface MusicState {
   playlistName: string | null
   playlist: Playlist | null
   pickerOpen: boolean
-  /** Track just asked for, until the speaker reports it. */
-  pending: { id: string; title: string; at: number } | null
-  /** Track that could not be played: refused by the music service, or never started. */
-  failed: { id: string; title: string; at: number } | null
+  /** Track (null: the whole playlist) just asked for, until the speaker reports it. */
+  pending: { id: string; track: Track | null; at: number } | null
+  /** Track or playlist that could not be played: refused by the music service, or never started. */
+  failed: { id: string; at: number } | null
   /** Mini player hidden for a moment after "stop". */
   hiddenUntil: number
 }
@@ -99,12 +100,13 @@ async function ensureGroup(entity: string) {
 async function loadPlaylist() {
   const s = useMusic.getState()
   const name = (s.playlistName ?? config.music?.playlist ?? '').toLowerCase()
-  if (!name || !s.speaker) return
+  if (!s.speaker) return
   try {
     type Browse = { title?: string; children?: { title?: string; media_content_id: string; media_content_type?: string; thumbnail?: string; can_play?: boolean }[] }
     const all = await ha.command<Browse>({ type: 'media_player/browse_media', entity_id: s.speaker, media_content_id: 'playlists', media_content_type: 'playlists' })
     const children = all?.children ?? []
     useMusic.setState({ playlists: children.map((c) => c.title ?? '').filter(isUserPlaylist) })
+    if (!name) return // no playlist chosen yet: the picker still offers them all
     const found = children.find((c) => (c.title ?? '').trim().toLowerCase() === name)
     if (!found) return useMusic.setState({ playlist: null })
     const r = await ha.command<Browse>({ type: 'media_player/browse_media', entity_id: s.speaker, media_content_id: found.media_content_id, media_content_type: found.media_content_type || 'playlist' })
@@ -118,6 +120,33 @@ async function loadPlaylist() {
   }
 }
 
+/** Plays the playlist shown, from `track` when given. */
+async function start(track: Track | null) {
+  const { speaker, playlist } = useMusic.getState()
+  const id = track?.id ?? playlist?.uri
+  if (!id) return
+  const at = Date.now()
+  useMusic.setState({ pending: { id, track, at }, failed: null })
+  useUi.getState().touched()
+  // only the latest request may report a failure
+  const fail = () => {
+    if (useMusic.getState().pending?.at === at) useMusic.setState({ pending: null, failed: { id, at: Date.now() } })
+  }
+  await ensureGroup(speaker)
+  const accepted =
+    (!!playlist && (await ha.call(playPlaylistCall(speaker, playlist.uri, track ?? undefined)))) ||
+    // the playlist was refused (or no longer holds this track): at least the track itself
+    (!!track && (await ha.call(playTrackFallbackCall(speaker, track))))
+  if (!accepted) return fail()
+  // Accepted is not playing: the service can still give up on every track. Check that the speaker really started.
+  setTimeout(() => {
+    const now = useMusic.getState()
+    if (now.pending?.at !== at) return
+    if (hasStarted(track, toPlayer(now.speaker, useHass.getState().entities[now.speaker]))) useMusic.setState({ pending: null })
+    else fail()
+  }, Math.max(0, at + START_WINDOW - Date.now()))
+}
+
 let started = false
 ha.onStatus((status) => {
   if (status !== 'live' || started || !config.music) return
@@ -129,39 +158,20 @@ ha.onStatus((status) => {
 export const music = {
   loadPlaylist,
 
-  async playTrack(track: Track) {
-    const s = useMusic.getState()
-    const at = Date.now()
-    useMusic.setState({ pending: { id: track.id, title: track.title, at }, failed: null })
-    useUi.getState().touched()
-    // only the latest request may report a failure
-    const fail = () => {
-      if (useMusic.getState().pending?.at === at) useMusic.setState({ pending: null, failed: { id: track.id, title: track.title, at: Date.now() } })
-    }
-    await ensureGroup(s.speaker)
-    const items = s.playlist?.items ?? [track]
-    const from = Math.max(0, items.indexOf(track))
-    const accepted = (await ha.call(playTracksCall(s.speaker, items.slice(from)))) || (await ha.call(playTrackFallbackCall(s.speaker, track)))
-    if (!accepted) return fail()
-    // Accepted is not playing: the service can still give up on every track. Check that the speaker really started.
-    setTimeout(() => {
-      const now = useMusic.getState()
-      if (now.pending?.at !== at) return
-      if (hasStarted(track, toPlayer(now.speaker, useHass.getState().entities[now.speaker]))) useMusic.setState({ pending: null })
-      else fail()
-    }, Math.max(0, at + START_WINDOW - Date.now()))
-  },
+  /** A track of the list: the playlist from there on. */
+  playTrack: (track: Track) => start(track),
 
-  /** ▶: plays the first playlist track when nothing is loaded, turns the speaker on, or toggles play/pause. */
+  /** ▶: plays the playlist when nothing is loaded, turns the speaker on, or toggles play/pause. */
   play(p: Player) {
-    const first = useMusic.getState().playlist?.items[0]
-    if ((!isOn(p) || !p.title) && first) return music.playTrack(first)
-    if (!isOn(p)) return music.power(p)
-    if (!['playing', 'paused'].includes(p.state) && first) return music.playTrack(first)
+    const ready = !!useMusic.getState().playlist?.items.length
+    if ((!isOn(p) || !p.title) && ready) return start(null)
+    if (!isOn(p) && canSwitchPower(p)) return music.power(p)
+    if (!['playing', 'paused'].includes(p.state) && ready) return start(null)
     ha.call(playPauseCall(p))
   },
 
   power(p: Player) {
+    if (!canSwitchPower(p)) return
     if (isOn(p)) return ha.call(powerCall(p, false))
     held.hold('connecting', true, 10000)
     ha.call(powerCall(p, true))

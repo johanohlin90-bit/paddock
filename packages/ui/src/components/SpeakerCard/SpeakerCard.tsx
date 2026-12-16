@@ -18,13 +18,14 @@ export interface SpeakerCardProps {
   on: boolean
   connecting: boolean
   speakers: SpeakerChip[]
-  onToggle: () => void
+  /** Absent when the speaker cannot be turned on or off: no switch is shown. */
+  onToggle?: () => void
 }
 
 /** Output speaker: power toggle + choice of speaker. */
 export function SpeakerCard({ name, icon = 'speaker_group', status, on, connecting, speakers, onToggle }: SpeakerCardProps) {
   return (
-    <button className={on ? `${styles.card} ${styles.on}` : styles.card} onClick={onToggle}>
+    <button className={[styles.card, on && styles.on, onToggle && styles.pressable].filter(Boolean).join(' ')} onClick={onToggle}>
       <div className={styles.row}>
         <div className={styles.iconCircle}>
           <Icon name={icon} size={26} filled />
@@ -35,9 +36,11 @@ export function SpeakerCard({ name, icon = 'speaker_group', status, on, connecti
             {status}
           </div>
         </div>
-        <div className={styles.switch}>
-          <span className={styles.knob} />
-        </div>
+        {onToggle && (
+          <div className={styles.switch}>
+            <span className={styles.knob} />
+          </div>
+        )}
       </div>
       <div className={styles.chips}>
         {speakers.map((s) => (
